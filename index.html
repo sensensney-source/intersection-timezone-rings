@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>교집합 타임존 링</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-2: #141a33;
+    --ink: #e8ecff;
+    --muted: #8892c4;
+    --accent: #ffd166;
+    --day: #ffd76a;
+    --night: #2b2f55;
+    --ring-stroke: #1f2750;
+    --intersect: #7cf0b6;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: radial-gradient(1200px 800px at 50% 30%, #1a2150 0%, var(--bg) 60%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .app {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    height: 100vh;
+  }
+  .sidebar {
+    background: rgba(10, 14, 35, 0.6);
+    backdrop-filter: blur(10px);
+    border-right: 1px solid #1b2246;
+    padding: 20px;
+    overflow-y: auto;
+  }
+  .sidebar h1 {
+    font-size: 18px; margin: 0 0 4px; letter-spacing: 0.3px;
+  }
+  .sidebar p.sub {
+    color: var(--muted); font-size: 12px; margin: 0 0 20px;
+  }
+  .add-row {
+    display: flex; gap: 8px; margin-bottom: 16px;
+  }
+  .add-row select, .add-row button {
+    background: #1a2148; color: var(--ink);
+    border: 1px solid #2a326a; border-radius: 10px;
+    padding: 8px 10px; font-size: 13px; cursor: pointer;
+  }
+  .add-row select { flex: 1; }
+  .add-row button {
+    background: var(--accent); color: #1a1633; font-weight: 600; border-color: transparent;
+  }
+  .zone-list { display: flex; flex-direction: column; gap: 10px; }
+  .zone-item {
+    display: flex; align-items: center; gap: 10px;
+    background: #141a33; border: 1px solid #23295a;
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .zone-item .meta { flex: 1; min-width: 0; }
+  .zone-item .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .zone-item .time { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .zone-item button {
+    background: transparent; border: none; color: #6b75a8;
+    cursor: pointer; font-size: 16px; padding: 4px;
+  }
+  .zone-item button:hover { color: #ff6b8a; }
+
+  .legend {
+    margin-top: 24px; font-size: 12px; color: var(--muted); line-height: 1.7;
+  }
+  .legend .row { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; }
+
+  .stage {
+    position: relative; display: flex; align-items: center; justify-content: center;
+  }
+  .readout {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    text-align: center; pointer-events: none;
+  }
+  .readout .label { font-size: 11px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; }
+  .readout .value { font-size: 22px; font-weight: 600; margin-top: 4px; }
+  .readout .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  svg { display: block; touch-action: none; }
+  .ring-group { cursor: grab; }
+  .ring-group.dragging { cursor: grabbing; }
+  .ring-bg { fill: none; stroke: var(--ring-stroke); stroke-width: 26; }
+  .hour-tick { stroke: #2a3168; stroke-width: 1; }
+  .hour-label { fill: #aab3e0; font-size: 10px; font-family: inherit; text-anchor: middle; dominant-baseline: middle; font-weight: 500; }
+  .zone-name {
+    fill: #cfd6ff; font-size: 12px; font-weight: 600; text-anchor: middle; font-family: inherit;
+    pointer-events: none;
+  }
+  .intersection-hours {
+    fill: none; stroke: var(--intersect); stroke-width: 4; stroke-linecap: round;
+    opacity: 0.9;
+  }
+  .center-sun {
+    fill: url(#sunGrad);
+    transition: opacity 0.5s ease, filter 0.5s ease;
+  }
+  .center-sun.all-awake {
+    filter: url(#bloom);
+    animation: pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.06); }
+  }
+  .halo.all-awake {
+    animation: haloPulse 2.4s ease-in-out infinite;
+  }
+  @keyframes haloPulse {
+    0%, 100% { opacity: 0.85; }
+    50%      { opacity: 1; }
+  }
+  .center-text {
+    fill: var(--ink); font-size: 14px; font-weight: 600; text-anchor: middle;
+    font-family: inherit;
+  }
+  .center-sub {
+    fill: var(--muted); font-size: 11px; text-anchor: middle; font-family: inherit;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <h1>교집합 타임존 링</h1>
+    <p class="sub">다이얼을 돌려 모두가 깨어있는 시간을 찾으세요.</p>
+
+    <div class="add-row">
+      <select id="zoneSelect"></select>
+      <button id="addBtn">+ 추가</button>
+    </div>
+
+    <div class="zone-list" id="zoneList"></div>
+
+    <div class="legend">
+      <div class="row"><span class="swatch" style="background:var(--day)"></span> 낮 (07:00–22:00)</div>
+      <div class="row"><span class="swatch" style="background:var(--night)"></span> 밤</div>
+      <div class="row"><span class="swatch" style="background:var(--intersect)"></span> 모두 깨어있는 시간</div>
+      <p style="margin-top:14px">상단 바늘(▼)이 가리키는 시각이 기준 시각입니다. 각 링을 드래그해 해당 지역의 현지 시간을 기준선에 맞추세요.</p>
+    </div>
+  </aside>
+
+  <main class="stage">
+    <div class="readout">
+      <div class="label">기준 시각 (UTC)</div>
+      <div class="value" id="anchorValue">—</div>
+      <div class="hint">상단 바늘 위치 = 현재 선택된 UTC 시각</div>
+    </div>
+    <svg id="stage" viewBox="-400 -400 800 800" width="780" height="780"></svg>
+  </main>
+</div>
+
+<script>
+// ---- Time zones catalog ----
+const TIMEZONES = [
+  { id: "Pacific/Honolulu", label: "호놀룰루", color: "#5fd7ff" },
+  { id: "America/Los_Angeles", label: "로스앤젤레스", color: "#ff8e72" },
+  { id: "America/Denver", label: "덴버", color: "#ffb067" },
+  { id: "America/Chicago", label: "시카고", color: "#ffd166" },
+  { id: "America/New_York", label: "뉴욕", color: "#ef476f" },
+  { id: "America/Sao_Paulo", label: "상파울루", color: "#c47aff" },
+  { id: "Europe/London", label: "런던", color: "#8ecae6" },
+  { id: "Europe/Paris", label: "파리", color: "#a1c6ff" },
+  { id: "Europe/Berlin", label: "베를린", color: "#7bb7ff" },
+  { id: "Europe/Moscow", label: "모스크바", color: "#b79cff" },
+  { id: "Asia/Dubai", label: "두바이", color: "#ffc857" },
+  { id: "Asia/Kolkata", label: "뭄바이/델리", color: "#ff9f80" },
+  { id: "Asia/Bangkok", label: "방콕", color: "#7cf0b6" },
+  { id: "Asia/Shanghai", label: "상하이/베이징", color: "#ff6b8a" },
+  { id: "Asia/Seoul", label: "서울", color: "#4ddfff" },
+  { id: "Asia/Tokyo", label: "도쿄", color: "#ff80b0" },
+  { id: "Australia/Sydney", label: "시드니", color: "#9cf066" },
+  { id: "Pacific/Auckland", label: "오클랜드", color: "#66e6c7" },
+];
+
+// Compute the UTC offset (in hours, may be fractional) for a given IANA zone at a moment.
+function getUtcOffsetHours(timeZone, date = new Date()) {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour12: false,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit"
+  });
+  const parts = dtf.formatToParts(date).reduce((acc, p) => {
+    if (p.type !== "literal") acc[p.type] = p.value;
+    return acc;
+  }, {});
+  const asUTC = Date.UTC(
+    +parts.year,
+    +parts.month - 1,
+    +parts.day,
+    +parts.hour === 24 ? 0 : +parts.hour,
+    +parts.minute,
+    +parts.second
+  );
+  return (asUTC - date.getTime()) / 3600000;
+}
+
+// ---- State ----
+const state = {
+  zones: [],        // [{tzId, label, color, offsetHours}]
+  anchorUTC: null,  // Date (UTC moment the pointer represents)
+};
+
+// Initialize with Seoul, New York, London
+function init() {
+  const now = new Date();
+  // Snap to top of hour for cleaner start
+  now.setUTCMinutes(0, 0, 0);
+  state.anchorUTC = now;
+
+  const defaults = ["Asia/Seoul", "America/New_York", "Europe/London"];
+  defaults.forEach(addZone);
+
+  populateSelect();
+  render();
+}
+
+function populateSelect() {
+  const sel = document.getElementById("zoneSelect");
+  sel.innerHTML = "";
+  TIMEZONES.forEach(tz => {
+    const opt = document.createElement("option");
+    opt.value = tz.id;
+    opt.textContent = tz.label;
+    sel.appendChild(opt);
+  });
+}
+
+function addZone(tzId) {
+  if (state.zones.some(z => z.tzId === tzId)) return;
+  const tz = TIMEZONES.find(t => t.id === tzId);
+  if (!tz) return;
+  const offset = getUtcOffsetHours(tzId, new Date());
+  state.zones.push({ tzId, label: tz.label, color: tz.color, offsetHours: offset });
+}
+
+function removeZone(tzId) {
+  state.zones = state.zones.filter(z => z.tzId !== tzId);
+  render();
+}
+
+// ---- Rendering ----
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CENTER_R = 80;
+const RING_GAP = 42;
+const FIRST_RING_R = 130;
+
+// Cache of SVG refs for fast-path updates during drag
+const refs = {
+  ringGroups: [],      // [{group, zone, counterEls: [{el, cx, cy}]}]
+  intersectLayer: null,
+  halo: null,
+  sun: null,
+  centerLabel: null,
+  centerSub: null,
+  counterEls: []       // ring-local text refs to counter-rotate
+};
+
+function render() {
+  renderSidebar();
+  renderSVG();
+  renderReadout();
+}
+
+// Fast update during drag: mutate transforms + opacity only, no DOM rebuild.
+function fastUpdate() {
+  const awakeCount = state.zones.filter(z => isDayHour(utcHourAt(state.anchorUTC, z.offsetHours))).length;
+  const total = state.zones.length || 1;
+  const awakeRatio = awakeCount / total;
+
+  // Rotate each ring group to reflect new anchor
+  refs.ringGroups.forEach(({ group, zone, labels }) => {
+    const localHour = utcHourAt(state.anchorUTC, zone.offsetHours);
+    const rotationDeg = -localHour * 15;
+    group.setAttribute("transform", `rotate(${rotationDeg})`);
+    // Counter-rotate hour labels & zone name to keep them upright
+    labels.forEach(({ el, cx, cy }) => {
+      el.setAttribute("transform", `rotate(${-rotationDeg} ${cx} ${cy})`);
+    });
+  });
+
+  // Glow strength
+  if (refs.halo) {
+    refs.halo.setAttribute("opacity", awakeRatio);
+    refs.halo.setAttribute("class", "halo" + (awakeRatio === 1 ? " all-awake" : ""));
+  }
+  if (refs.sun) {
+    refs.sun.setAttribute("class", "center-sun" + (awakeRatio === 1 ? " all-awake" : ""));
+    refs.sun.setAttribute("opacity", 0.25 + 0.75 * awakeRatio);
+  }
+
+  // Intersection arcs — rebuild only this small layer
+  if (refs.intersectLayer) {
+    refs.intersectLayer.innerHTML = "";
+    if (state.zones.length >= 2) {
+      const intersectRadius = FIRST_RING_R + state.zones.length * RING_GAP + 4;
+      drawIntersectionArcs(refs.intersectLayer, intersectRadius);
+    }
+  }
+
+  // Center text
+  if (refs.centerLabel) {
+    refs.centerLabel.textContent = awakeRatio === 1 ? "☀ 모두 깨어있음" : `${awakeCount} / ${total} 깨어있음`;
+  }
+  if (refs.centerSub) {
+    const intersect = computeIntersectionRanges();
+    refs.centerSub.textContent = intersect.totalHours > 0
+      ? `공통 가용 시간: ${intersect.totalHours}h`
+      : "공통 가용 시간 없음";
+  }
+
+  renderReadout();
+}
+
+function renderSidebar() {
+  const list = document.getElementById("zoneList");
+  list.innerHTML = "";
+  state.zones.forEach(z => {
+    const item = document.createElement("div");
+    item.className = "zone-item";
+    const local = formatLocalTime(state.anchorUTC, z.tzId);
+    item.innerHTML = `
+      <span class="dot" style="background:${z.color}"></span>
+      <div class="meta">
+        <div class="name">${z.label}</div>
+        <div class="time">${local} &nbsp;·&nbsp; UTC${z.offsetHours >= 0 ? "+" : ""}${z.offsetHours}</div>
+      </div>
+    `;
+    const btn = document.createElement("button");
+    btn.textContent = "✕";
+    btn.title = "제거";
+    btn.onclick = () => removeZone(z.tzId);
+    item.appendChild(btn);
+    list.appendChild(item);
+  });
+}
+
+function renderReadout() {
+  const el = document.getElementById("anchorValue");
+  const d = state.anchorUTC;
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  el.textContent = `${hh}:${mm} UTC`;
+}
+
+function formatLocalTime(utcDate, tzId) {
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: tzId, hour12: false,
+    weekday: "short", hour: "2-digit", minute: "2-digit"
+  }).format(utcDate);
+}
+
+function renderSVG() {
+  const svg = document.getElementById("stage");
+  svg.innerHTML = "";
+  refs.ringGroups = [];
+  refs.intersectLayer = null;
+  refs.halo = null;
+  refs.sun = null;
+  refs.centerLabel = null;
+  refs.centerSub = null;
+
+  // Defs: sun gradient
+  const defs = document.createElementNS(SVG_NS, "defs");
+  defs.innerHTML = `
+    <radialGradient id="sunGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fffbe0" stop-opacity="1" />
+      <stop offset="45%" stop-color="#ffd166" stop-opacity="0.98" />
+      <stop offset="100%" stop-color="#ff7b3d" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff1b3" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#ffb347" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#ff6b00" stop-opacity="0" />
+    </radialGradient>
+    <filter id="bloom" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10" result="blur1"/>
+      <feGaussianBlur stdDeviation="22" in="SourceGraphic" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  `;
+  svg.appendChild(defs);
+
+  // Determine if "all awake" at the anchor (sun glow strength)
+  const awakeCount = state.zones.filter(z => isDayHour(utcHourAt(state.anchorUTC, z.offsetHours))).length;
+  const total = state.zones.length || 1;
+  const awakeRatio = awakeCount / total;
+
+  // Background glow (larger halo when everyone is awake)
+  const halo = document.createElementNS(SVG_NS, "circle");
+  halo.setAttribute("r", 320);
+  halo.setAttribute("fill", "url(#glowGrad)");
+  halo.setAttribute("opacity", awakeRatio);
+  halo.setAttribute("class", "halo" + (awakeRatio === 1 ? " all-awake" : ""));
+  svg.appendChild(halo);
+  refs.halo = halo;
+
+  // Rings
+  state.zones.forEach((zone, i) => {
+    const radius = FIRST_RING_R + i * RING_GAP;
+    drawRing(svg, zone, radius, i);
+  });
+
+  // Intersection arcs layer (rebuild only this group on fast updates)
+  const intersectLayer = document.createElementNS(SVG_NS, "g");
+  svg.appendChild(intersectLayer);
+  refs.intersectLayer = intersectLayer;
+  if (state.zones.length >= 2) {
+    const intersectRadius = FIRST_RING_R + state.zones.length * RING_GAP + 4;
+    drawIntersectionArcs(intersectLayer, intersectRadius);
+  }
+
+  // Central sun
+  const sun = document.createElementNS(SVG_NS, "circle");
+  sun.setAttribute("r", CENTER_R);
+  sun.setAttribute("class", "center-sun" + (awakeRatio === 1 ? " all-awake" : ""));
+  sun.setAttribute("opacity", 0.25 + 0.75 * awakeRatio);
+  svg.appendChild(sun);
+  refs.sun = sun;
+
+  // Center labels
+  const centerLabel = document.createElementNS(SVG_NS, "text");
+  centerLabel.setAttribute("class", "center-text");
+  centerLabel.setAttribute("y", -6);
+  centerLabel.textContent = awakeRatio === 1 ? "☀ 모두 깨어있음" : `${awakeCount} / ${total} 깨어있음`;
+  svg.appendChild(centerLabel);
+  refs.centerLabel = centerLabel;
+
+  const centerSub = document.createElementNS(SVG_NS, "text");
+  centerSub.setAttribute("class", "center-sub");
+  centerSub.setAttribute("y", 14);
+  const intersect = computeIntersectionRanges();
+  centerSub.textContent = intersect.totalHours > 0
+    ? `공통 가용 시간: ${intersect.totalHours}h`
+    : "공통 가용 시간 없음";
+  svg.appendChild(centerSub);
+  refs.centerSub = centerSub;
+
+  // Top pointer (anchor indicator)
+  const pointerR = FIRST_RING_R + state.zones.length * RING_GAP + 30;
+  const pointer = document.createElementNS(SVG_NS, "path");
+  pointer.setAttribute(
+    "d",
+    `M 0 ${-pointerR - 16} L -10 ${-pointerR - 2} L 10 ${-pointerR - 2} Z`
+  );
+  pointer.setAttribute("fill", "var(--accent)");
+  svg.appendChild(pointer);
+}
+
+function utcHourAt(utcDate, offsetHours) {
+  // Local hour at a timezone given UTC moment
+  const h = utcDate.getUTCHours() + utcDate.getUTCMinutes() / 60 + offsetHours;
+  return ((h % 24) + 24) % 24;
+}
+
+function isDayHour(h) {
+  return h >= 7 && h < 22;
+}
+
+function drawRing(svg, zone, radius, idx) {
+  const group = document.createElementNS(SVG_NS, "g");
+  group.setAttribute("class", "ring-group");
+  group.dataset.tzId = zone.tzId;
+  const labels = [];
+
+  // For this ring, rotation is chosen so that the local-hour at this zone
+  // appears at the top pointer corresponding to state.anchorUTC.
+  // The ring shows its own local hours 0..23 evenly spaced.
+  // We rotate group so that local hour at anchor is at the top (0 deg).
+  const localHour = utcHourAt(state.anchorUTC, zone.offsetHours);
+  const rotationDeg = -localHour * 15; // hour angle = hour * 15°; we rotate ring so that localHour is at top
+  group.setAttribute("transform", `rotate(${rotationDeg})`);
+
+  // Ring background circle with day/night segments (colored by hour)
+  for (let h = 0; h < 24; h++) {
+    const startAngle = h * 15 - 90 - 7.5; // center on tick
+    const endAngle = startAngle + 15;
+    const isDay = isDayHour(h + 0.5);
+    const path = describeArc(0, 0, radius, startAngle, endAngle);
+    const seg = document.createElementNS(SVG_NS, "path");
+    seg.setAttribute("d", path);
+    seg.setAttribute("fill", "none");
+    seg.setAttribute("stroke", isDay ? shade(zone.color, 0.0) : "#1e2348");
+    seg.setAttribute("stroke-width", 26);
+    seg.setAttribute("opacity", isDay ? 0.85 : 1);
+    group.appendChild(seg);
+  }
+
+  // Hour ticks & labels
+  for (let h = 0; h < 24; h++) {
+    const angle = (h * 15 - 90) * Math.PI / 180;
+    const x1 = Math.cos(angle) * (radius - 13);
+    const y1 = Math.sin(angle) * (radius - 13);
+    const x2 = Math.cos(angle) * (radius + 13);
+    const y2 = Math.sin(angle) * (radius + 13);
+    const tick = document.createElementNS(SVG_NS, "line");
+    tick.setAttribute("x1", x1); tick.setAttribute("y1", y1);
+    tick.setAttribute("x2", x2); tick.setAttribute("y2", y2);
+    tick.setAttribute("class", "hour-tick");
+    group.appendChild(tick);
+
+    if (h % 3 === 0) {
+      const lx = Math.cos(angle) * radius;
+      const ly = Math.sin(angle) * radius;
+      const lbl = document.createElementNS(SVG_NS, "text");
+      lbl.setAttribute("x", lx);
+      lbl.setAttribute("y", ly);
+      lbl.setAttribute("class", "hour-label");
+      // Counter-rotate label so it's readable
+      lbl.setAttribute("transform", `rotate(${-rotationDeg} ${lx} ${ly})`);
+      lbl.textContent = String(h).padStart(2, "0");
+      group.appendChild(lbl);
+      labels.push({ el: lbl, cx: lx, cy: ly });
+    }
+  }
+
+  // Zone name (placed at bottom of ring, counter-rotated to stay horizontal)
+  const nameAngleDeg = 90; // bottom
+  const nameAngle = nameAngleDeg * Math.PI / 180;
+  const nx = Math.cos(nameAngle) * (radius - 26);
+  const ny = Math.sin(nameAngle) * (radius - 26);
+  const nameLabel = document.createElementNS(SVG_NS, "text");
+  nameLabel.setAttribute("x", nx);
+  nameLabel.setAttribute("y", ny);
+  nameLabel.setAttribute("class", "zone-name");
+  nameLabel.setAttribute("fill", zone.color);
+  nameLabel.setAttribute("transform", `rotate(${-rotationDeg} ${nx} ${ny})`);
+  nameLabel.textContent = zone.label;
+  group.appendChild(nameLabel);
+  labels.push({ el: nameLabel, cx: nx, cy: ny });
+
+  svg.appendChild(group);
+  refs.ringGroups.push({ group, zone, labels });
+
+  // Interaction: drag to rotate, which shifts anchorUTC
+  attachRingDrag(group, zone);
+}
+
+function shade(hex, amt) {
+  return hex;
+}
+
+function describeArc(cx, cy, r, startAngleDeg, endAngleDeg) {
+  const start = polarToCart(cx, cy, r, endAngleDeg);
+  const end = polarToCart(cx, cy, r, startAngleDeg);
+  const largeArc = endAngleDeg - startAngleDeg <= 180 ? 0 : 1;
+  return `M ${start.x} ${start.y} A ${r} ${r} 0 ${largeArc} 0 ${end.x} ${end.y}`;
+}
+
+function polarToCart(cx, cy, r, angleDeg) {
+  const a = angleDeg * Math.PI / 180;
+  return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+}
+
+// ---- Intersection computation ----
+function computeIntersectionRanges() {
+  // Working in UTC hours [0..24). For each UTC hour h (0.5 midpoints),
+  // check if every zone is in day.
+  const n = 96; // 15-min resolution
+  const mark = new Array(n).fill(false);
+  for (let i = 0; i < n; i++) {
+    const utcH = (i + 0.5) * (24 / n);
+    const allAwake = state.zones.every(z => isDayHour(((utcH + z.offsetHours) % 24 + 24) % 24));
+    mark[i] = allAwake;
+  }
+  // Build contiguous ranges
+  const ranges = [];
+  let i = 0;
+  while (i < n) {
+    if (!mark[i]) { i++; continue; }
+    let j = i;
+    while (j < n && mark[j]) j++;
+    ranges.push([i * (24 / n), j * (24 / n)]);
+    i = j;
+  }
+  // Handle wrap-around: if first and last are both marked, merge
+  if (ranges.length > 1 && mark[0] && mark[n - 1]) {
+    const first = ranges.shift();
+    const last = ranges.pop();
+    ranges.push([last[0], first[1] + 24]);
+  }
+  const totalHours = ranges.reduce((s, r) => s + (r[1] - r[0]), 0);
+  return { ranges, totalHours: Math.round(totalHours * 10) / 10 };
+}
+
+function drawIntersectionArcs(svg, radius) {
+  const { ranges } = computeIntersectionRanges();
+  ranges.forEach(([startH, endH]) => {
+    // Convert UTC hours to angle around the anchor:
+    // Anchor UTC hour sits at the top (-90°). UTC hour h relative to top:
+    const anchorHour = state.anchorUTC.getUTCHours() + state.anchorUTC.getUTCMinutes() / 60;
+    const startAngle = -90 + (startH - anchorHour) * 15;
+    const endAngle = -90 + (endH - anchorHour) * 15;
+    const path = describeArc(0, 0, radius, startAngle, endAngle);
+    const arc = document.createElementNS(SVG_NS, "path");
+    arc.setAttribute("d", path);
+    arc.setAttribute("class", "intersection-hours");
+    svg.appendChild(arc);
+  });
+}
+
+// ---- Drag interaction ----
+function attachRingDrag(group, zone) {
+  let startAngle = null;
+  let startAnchor = null;
+
+  function pointerAngle(evt) {
+    const svg = document.getElementById("stage");
+    const pt = svg.createSVGPoint();
+    pt.x = evt.clientX;
+    pt.y = evt.clientY;
+    const loc = pt.matrixTransform(svg.getScreenCTM().inverse());
+    return Math.atan2(loc.y, loc.x) * 180 / Math.PI;
+  }
+
+  group.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    group.setPointerCapture(e.pointerId);
+    group.classList.add("dragging");
+    startAngle = pointerAngle(e);
+    startAnchor = new Date(state.anchorUTC.getTime());
+  });
+
+  let rafPending = false;
+  let lastEvt = null;
+
+  group.addEventListener("pointermove", (e) => {
+    if (startAngle === null) return;
+    lastEvt = e;
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      if (startAngle === null || !lastEvt) return;
+      const currentAngle = pointerAngle(lastEvt);
+      let delta = currentAngle - startAngle;
+      // Unwrap to avoid 360° jumps when crossing the ±180° seam
+      while (delta > 180) delta -= 360;
+      while (delta < -180) delta += 360;
+      const deltaHours = -delta / 15;
+      state.anchorUTC = new Date(startAnchor.getTime() + deltaHours * 3600000);
+      fastUpdate();
+    });
+  });
+
+  function end(e) {
+    if (startAngle === null) return;
+    startAngle = null;
+    startAnchor = null;
+    lastEvt = null;
+    group.classList.remove("dragging");
+    try { group.releasePointerCapture(e.pointerId); } catch {}
+    // Snap to 15 min, then do full render (updates sidebar too)
+    const ms = state.anchorUTC.getTime();
+    const snapped = Math.round(ms / (15 * 60000)) * (15 * 60000);
+    state.anchorUTC = new Date(snapped);
+    render();
+  }
+  group.addEventListener("pointerup", end);
+  group.addEventListener("pointercancel", end);
+}
+
+// ---- UI wiring ----
+document.getElementById("addBtn").addEventListener("click", () => {
+  const sel = document.getElementById("zoneSelect");
+  addZone(sel.value);
+  render();
+});
+
+init();
+</script>
+</body>
+</html>
